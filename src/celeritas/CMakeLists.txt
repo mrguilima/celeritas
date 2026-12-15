@@ -67,6 +67,7 @@ list(APPEND SOURCES
   field/RZMapFieldInputIO.json.cc
   field/CylMapFieldParams.cc
   field/UniformFieldParams.cc
+  geo/GeoCallCounters.cc
   geo/GeoMaterialParams.cc
   global/ActionGroups.cc
   global/ActionSequence.cc

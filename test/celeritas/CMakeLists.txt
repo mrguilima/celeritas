@@ -304,6 +304,7 @@ celeritas_add_test(field/MagFieldEquation.test.cc)
 #-----------------------------------------------------------------------------#
 # Geo
 
+celeritas_add_test(geo/GeoCallCounters.test.cc)
 celeritas_add_test(geo/Geometry.test.cc  GPU ${_fixme_cgs} ${_fixme_single}
   FILTER "SimpleCms*" "TestEm3*" "ThreeSpheres*")
 
