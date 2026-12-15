@@ -155,6 +155,8 @@ celeritas_force_package(G4VG ${_needs_g4vg})
 # Optional capabilities
 # Enable torus by default for debugging but not optimized until performance consequences are known
 option(CELERITAS_ORANGE_TORUS "Enable runtime ORANGE torus" ${CELERITAS_DEBUG})
+# Diagnostic host-only counters of geometry track view operations
+option(CELERITAS_GEO_COUNTERS "Count geometry calls (host-only diagnostic)" OFF)
 
 #----------------------------------------------------------------------------#
 # PACKAGE-SPECIFIC OPTIONS

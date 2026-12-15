@@ -13,6 +13,7 @@
 #include "geocel/DetectorView.hh"
 #include "geocel/VolumeSurfaceView.hh"
 #include "celeritas/geo/CoreGeoTrackView.hh"
+#include "celeritas/geo/CountingGeoTrackView.hh"
 
 #include "CoreTrackData.hh"
 #include "MaterialView.hh"
@@ -41,6 +42,11 @@ class CoreTrackView
     //! \name Type aliases
     using ParamsRef = NativeCRef<CoreParamsData>;
     using StateRef = NativeRef<CoreStateData>;
+#if CELERITAS_GEO_COUNTERS
+    using GeoView = CountingGeoTrackView<CoreGeoTrackView>;
+#else
+    using GeoView = CoreGeoTrackView;
+#endif
     //!@}
 
   public:
@@ -52,7 +58,7 @@ class CoreTrackView
     inline CELER_FUNCTION CoreTrackView& operator=(TrackInitializer const&);
 
     // Return a geometry view
-    inline CELER_FUNCTION GeoTrackView geometry() const;
+    inline CELER_FUNCTION GeoView geometry() const;
 
     // Return a material view
     inline CELER_FUNCTION MaterialView material_record() const;
@@ -182,10 +188,16 @@ CELER_FUNCTION CoreTrackView& CoreTrackView::operator=(
 /*!
  * Return a geometry view.
  */
-CELER_FUNCTION auto CoreTrackView::geometry() const -> GeoTrackView
+CELER_FUNCTION auto CoreTrackView::geometry() const -> GeoView
 {
-    return GeoTrackView{
-        params_.geometry, states_.geometry, this->track_slot_id()};
+#if CELERITAS_GEO_COUNTERS
+    return GeoView{GeoCallCategory::optical,
+                   params_.geometry,
+                   states_.geometry,
+                   this->track_slot_id()};
+#else
+    return GeoView{params_.geometry, states_.geometry, this->track_slot_id()};
+#endif
 }
 
 //---------------------------------------------------------------------------//

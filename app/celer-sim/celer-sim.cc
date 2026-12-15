@@ -36,6 +36,7 @@
 #include "corecel/sys/Stopwatch.hh"
 #include "corecel/sys/TracingSession.hh"
 #include "celeritas/Types.hh"
+#include "celeritas/geo/GeoCallCounters.hh"
 #include "celeritas/global/CoreParams.hh"
 #include "celeritas/inp/StandaloneInput.hh"
 #include "celeritas/inp/StandaloneInputIO.json.hh"  // IWYU pragma: keep
@@ -113,6 +114,13 @@ void run(std::shared_ptr<OutputRegistry>& output,
         get_setup_time = {};
         run_stream.warm_up();
         result.warmup_time = get_setup_time();
+    }
+
+    if constexpr (CELERITAS_GEO_COUNTERS)
+    {
+        // Count only geometry calls made during transport
+        reset_geo_call_counts();
+        output->insert(std::make_shared<GeoCallCountersOutput>());
     }
 
     // Start profiling *after* initialization and warmup are complete

@@ -62,6 +62,7 @@
 
 // Experimental capabilities
 #cmakedefine01 CELERITAS_ORANGE_TORUS
+#cmakedefine01 CELERITAS_GEO_COUNTERS
 
 //---------------------------------------------------------------------------//
 // Core configuration
