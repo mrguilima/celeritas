@@ -13,6 +13,7 @@
 #include "celeritas/geo/CoreGeoTrackView.hh"
 #include "celeritas/geo/CountingGeoTrackView.hh"
 #include "celeritas/geo/GeoMaterialView.hh"
+#include "celeritas/geo/SafetySphereGeoTrackView.hh"
 #include "celeritas/mat/MaterialTrackView.hh"
 #include "celeritas/phys/CutoffView.hh"
 #include "celeritas/phys/ParticleTrackView.hh"
@@ -42,9 +43,10 @@ class CoreTrackView
     using ParamsRef = NativeCRef<CoreParamsData>;
     using StateRef = NativeRef<CoreStateData>;
 #if CELERITAS_GEO_COUNTERS
-    using GeoView = CountingGeoTrackView<CoreGeoTrackView>;
+    using GeoView
+        = SafetySphereGeoTrackView<CountingGeoTrackView<CoreGeoTrackView>>;
 #else
-    using GeoView = CoreGeoTrackView;
+    using GeoView = SafetySphereGeoTrackView<CoreGeoTrackView>;
 #endif
     //!@}
 
@@ -65,6 +67,9 @@ class CoreTrackView
 
     // Return a geometry view
     inline CELER_FUNCTION GeoView geometry() const;
+
+    // Return the cached safety sphere view
+    inline CELER_FUNCTION SafetySphereView safety_sphere() const;
 
     // Return a geometry-material view
     inline CELER_FUNCTION GeoMaterialView geo_material() const;
@@ -245,11 +250,26 @@ CELER_FUNCTION auto CoreTrackView::geometry() const -> GeoView
     auto cat = (particle.particle_id() && particle.charge() != zero_quantity())
                    ? GeoCallCategory::charged
                    : GeoCallCategory::neutral;
-    return GeoView{
-        cat, params_.geometry, states_.geometry, this->track_slot_id()};
+    return GeoView{this->safety_sphere(),
+                   cat,
+                   params_.geometry,
+                   states_.geometry,
+                   this->track_slot_id()};
 #else
-    return GeoView{params_.geometry, states_.geometry, this->track_slot_id()};
+    return GeoView{this->safety_sphere(),
+                   params_.geometry,
+                   states_.geometry,
+                   this->track_slot_id()};
 #endif
+}
+
+//---------------------------------------------------------------------------//
+/*!
+ * Return the cached safety sphere view.
+ */
+CELER_FUNCTION SafetySphereView CoreTrackView::safety_sphere() const
+{
+    return SafetySphereView{states_.safety_sphere, this->track_slot_id()};
 }
 
 //---------------------------------------------------------------------------//

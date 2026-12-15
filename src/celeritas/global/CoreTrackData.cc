@@ -8,6 +8,7 @@
 
 #include "corecel/data/CollectionAlgorithms.hh"
 #include "corecel/io/Logger.hh"
+#include "corecel/sys/Environment.hh"
 
 #include "detail/TrackSlotUtils.hh"
 
@@ -41,6 +42,18 @@ void resize(CoreStateData<Ownership::value, M>* state,
     resize(&state->rng, params.rng, stream_id, size);
     resize(&state->sim, params.sim, size);
     resize(&state->init, params.init, stream_id, size);
+    {
+        // Experimental: cache safety spheres to skip geometry queries
+        static bool const use_safety_sphere = [] {
+            auto result = getenv_flag("CELER_SAFETY_SPHERE", true);
+            CELER_LOG(info) << "Safety sphere caching is "
+                            << (result.value ? "enabled" : "disabled")
+                            << (result.defaulted ? " (default)" : "")
+                            << ": set CELER_SAFETY_SPHERE to change";
+            return result.value;
+        }();
+        resize(&state->safety_sphere, use_safety_sphere ? size : 0);
+    }
     state->stream_id = stream_id;
 
     if (params.init.track_order != TrackOrder::none

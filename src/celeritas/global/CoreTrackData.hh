@@ -17,6 +17,7 @@
 #include "celeritas/em/data/WentzelOKVIData.hh"
 #include "celeritas/geo/GeoData.hh"
 #include "celeritas/geo/GeoMaterialData.hh"
+#include "celeritas/geo/SafetySphereData.hh"
 #include "celeritas/mat/MaterialData.hh"
 #include "celeritas/phys/CutoffData.hh"
 #include "celeritas/phys/ParticleData.hh"
@@ -134,6 +135,7 @@ struct CoreStateData
     RngStateData<W, M> rng;
     SimStateData<W, M> sim;
     TrackInitStateData<W, M> init;
+    SafetySphereStateData<W, M> safety_sphere;
 
     //! Indirection array for sorting (empty if unsorted)
     ThreadItems<TrackSlotId::size_type> track_slots;
@@ -148,7 +150,7 @@ struct CoreStateData
     explicit CELER_FUNCTION operator bool() const
     {
         return geometry && materials && particles && physics && rng && sim
-               && init && stream_id;
+               && init && safety_sphere && stream_id;
     }
 
     //! Assign from another set of data
@@ -163,6 +165,7 @@ struct CoreStateData
         rng = other.rng;
         sim = other.sim;
         init = other.init;
+        safety_sphere = other.safety_sphere;
         track_slots = other.track_slots;
         stream_id = other.stream_id;
         return *this;
