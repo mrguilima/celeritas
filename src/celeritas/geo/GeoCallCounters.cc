@@ -10,10 +10,22 @@
 #include <atomic>
 #include <nlohmann/json.hpp>
 
+#include "corecel/Config.hh"
+
 #include "corecel/Assert.hh"
 #include "corecel/cont/Range.hh"
 #include "corecel/io/EnumStringMapper.hh"
 #include "corecel/io/JsonPimpl.hh"
+
+#if CELERITAS_CORE_GEO == CELERITAS_CORE_GEO_VECGEOM \
+    && __has_include(<VecGeom/navigation/SolidCounters.h>)
+#    include <VecGeom/navigation/SolidCounters.h>
+#endif
+#ifdef VECGEOM_SOLID_COUNTERS
+#    define CELER_VECGEOM_SOLID_COUNTERS 1
+#else
+#    define CELER_VECGEOM_SOLID_COUNTERS 0
+#endif
 
 namespace celeritas
 {
@@ -40,6 +52,30 @@ std::size_t to_index(GeoCallCategory cat, GeoCall call)
            + static_cast<std::size_t>(call);
 }
 
+#if CELER_VECGEOM_SOLID_COUNTERS
+static_assert(static_cast<int>(GeoCallCategory::size_)
+                  <= vecgeom::kNumSolidCounterTags,
+              "too many categories for VecGeom solid counter tags");
+
+//! Write the VecGeom solid query counts: category -> query -> count
+nlohmann::json vecgeom_solid_counts_json()
+{
+    auto obj = nlohmann::json::object();
+    for (auto cat : range(GeoCallCategory::size_))
+    {
+        auto counts = vecgeom::GetSolidCounters(static_cast<int>(cat));
+        auto calls = nlohmann::json::object();
+        for (auto i : range(static_cast<int>(vecgeom::SolidCall::kNumCalls)))
+        {
+            calls[vecgeom::SolidCallName(static_cast<vecgeom::SolidCall>(i))]
+                = counts[i];
+        }
+        obj[to_cstring(cat)] = std::move(calls);
+    }
+    return obj;
+}
+#endif
+
 //---------------------------------------------------------------------------//
 }  // namespace
 
@@ -54,6 +90,10 @@ void count_geo_call(GeoCallCategory cat, GeoCall call)
 {
     CELER_EXPECT(cat != GeoCallCategory::size_ && call != GeoCall::size_);
     global_table()[to_index(cat, call)].fetch_add(1, std::memory_order_relaxed);
+#if CELER_VECGEOM_SOLID_COUNTERS
+    // Attribute the solid queries made by the forwarded call to this category
+    vecgeom::SetSolidCounterTag(static_cast<int>(cat));
+#endif
 }
 
 //---------------------------------------------------------------------------//
@@ -66,6 +106,9 @@ void reset_geo_call_counts()
     {
         c.store(0, std::memory_order_relaxed);
     }
+#if CELER_VECGEOM_SOLID_COUNTERS
+    vecgeom::ResetSolidCounters();
+#endif
 }
 
 //---------------------------------------------------------------------------//
@@ -120,12 +163,16 @@ char const* to_cstring(GeoCallCategory value)
 
 //---------------------------------------------------------------------------//
 /*!
- * Write the counters as a nested object: category -> call -> count.
+ * Write the counters as nested objects: source -> category -> call -> count.
+ *
+ * The \c track_view source counts calls to the Celeritas geometry track view.
+ * If the core geometry is a VecGeom build with \c VECGEOM_SOLID_COUNTERS, the
+ * \c vecgeom source counts the solid queries made by its BVH navigator.
  */
 void GeoCallCountersOutput::output(JsonPimpl* j) const
 {
     auto counts = get_geo_call_counts();
-    auto obj = nlohmann::json::object();
+    auto track_view = nlohmann::json::object();
     for (auto cat : range(GeoCallCategory::size_))
     {
         auto calls = nlohmann::json::object();
@@ -133,8 +180,12 @@ void GeoCallCountersOutput::output(JsonPimpl* j) const
         {
             calls[to_cstring(call)] = counts[cat][call];
         }
-        obj[to_cstring(cat)] = std::move(calls);
+        track_view[to_cstring(cat)] = std::move(calls);
     }
+    auto obj = nlohmann::json::object({{"track_view", std::move(track_view)}});
+#if CELER_VECGEOM_SOLID_COUNTERS
+    obj["vecgeom"] = vecgeom_solid_counts_json();
+#endif
     j->obj = std::move(obj);
 }
 
