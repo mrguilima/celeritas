@@ -120,7 +120,8 @@ void run(std::shared_ptr<OutputRegistry>& output,
     {
         // Count only geometry calls made during transport
         reset_geo_call_counts();
-        output->insert(std::make_shared<GeoCallCountersOutput>());
+        output->insert(std::make_shared<GeoCallCountersOutput>(
+            run_stream.core_params().volume()));
     }
 
     // Start profiling *after* initialization and warmup are complete

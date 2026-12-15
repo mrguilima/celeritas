@@ -250,11 +250,16 @@ CELER_FUNCTION auto CoreTrackView::geometry() const -> GeoView
     auto cat = (particle.particle_id() && particle.charge() != zero_quantity())
                    ? GeoCallCategory::charged
                    : GeoCallCategory::neutral;
-    return GeoView{this->safety_sphere(),
+    GeoView result{this->safety_sphere(),
                    cat,
                    params_.geometry,
                    states_.geometry,
                    this->track_slot_id()};
+    if (particle.particle_id())
+    {
+        result.count_energy(value_as<units::MevEnergy>(particle.energy()));
+    }
+    return result;
 #else
     return GeoView{this->safety_sphere(),
                    params_.geometry,

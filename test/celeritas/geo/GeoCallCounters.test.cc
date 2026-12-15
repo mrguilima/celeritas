@@ -31,6 +31,8 @@ class MockGeoTrackView
         return *this;
     }
 
+    VolumeId volume_id() const { return VolumeId{0}; }
+
     Real3 const& pos() const
     {
         ++*uncounted_;
@@ -108,6 +110,17 @@ TEST_F(GeoCallCountersTest, counting)
     EXPECT_EQ(
         0,
         get_geo_call_counts()[GeoCallCategory::charged][GeoCall::find_safety]);
+}
+
+TEST_F(GeoCallCountersTest, energy_bins)
+{
+    EXPECT_EQ(0, geo_call_energy_bin(0));
+    EXPECT_EQ(0, geo_call_energy_bin(0.05));
+    EXPECT_EQ(1, geo_call_energy_bin(0.1));
+    EXPECT_EQ(2, geo_call_energy_bin(5));
+    EXPECT_EQ(4, geo_call_energy_bin(999));
+    EXPECT_EQ(5, geo_call_energy_bin(1000));
+    EXPECT_EQ(5, geo_call_energy_bin(1e6));
 }
 
 TEST_F(GeoCallCountersTest, output)

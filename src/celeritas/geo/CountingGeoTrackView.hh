@@ -8,6 +8,9 @@
 #pragma once
 
 #include <utility>
+#if !CELER_DEVICE_COMPILE
+#    include <optional>
+#endif
 
 #include "corecel/Macros.hh"
 #include "geocel/Types.hh"
@@ -27,7 +30,10 @@ namespace celeritas
  * to the base class.
  *
  * Counting is \em host only: when compiled for a device the wrapper forwards
- * without counting. It is enabled in the core stepping loop by the
+ * without counting. If \c geo_call_detail_enabled , the queries
+ * (\c find_next_step, \c find_safety, \c cross_boundary ) are also recorded
+ * per volume and per energy bin (see \c count_energy ). It is enabled in the
+ * core stepping loop by the
  * \c CELERITAS_GEO_COUNTERS configuration option.
  *
  * \note Since the shadowed functions are not virtual, a call is counted only
@@ -58,6 +64,7 @@ class CountingGeoTrackView : public GTV
     CELER_FUNCTION decltype(auto) find_next_step(Args&&... args)
     {
         this->count(GeoCall::find_next_step);
+        [[maybe_unused]] auto detail = this->detail(GeoCall::find_next_step);
         return Base::find_next_step(std::forward<Args>(args)...);
     }
 
@@ -66,6 +73,7 @@ class CountingGeoTrackView : public GTV
     CELER_FUNCTION decltype(auto) find_safety(Args&&... args)
     {
         this->count(GeoCall::find_safety);
+        [[maybe_unused]] auto detail = this->detail(GeoCall::find_safety);
         return Base::find_safety(std::forward<Args>(args)...);
     }
 
@@ -88,6 +96,7 @@ class CountingGeoTrackView : public GTV
     CELER_FUNCTION void cross_boundary()
     {
         this->count(GeoCall::cross_boundary);
+        [[maybe_unused]] auto detail = this->detail(GeoCall::cross_boundary);
         Base::cross_boundary();
     }
 
@@ -99,8 +108,36 @@ class CountingGeoTrackView : public GTV
         Base::set_dir(dir);
     }
 
+    //! Set the track energy used to bin detailed counts [MeV]
+    CELER_FUNCTION void count_energy(real_type energy_mev)
+    {
+        energy_ = energy_mev;
+    }
+
   private:
+#if !CELER_DEVICE_COMPILE
+    using DetailScope = std::optional<GeoCallDetailScope>;
+#else
+    struct DetailScope
+    {
+    };
+#endif
+
     GeoCallCategory cat_;
+    real_type energy_{0};
+
+    //! Start recording a query in the detailed tables (host only, if enabled)
+    CELER_FUNCTION DetailScope detail([[maybe_unused]] GeoCall call) const
+    {
+#if !CELER_DEVICE_COMPILE
+        if (geo_call_detail_enabled())
+        {
+            return DetailScope{
+                std::in_place, cat_, call, Base::volume_id(), energy_};
+        }
+#endif
+        return {};
+    }
 
     //! Increment the global counter (host only)
     CELER_FORCEINLINE_FUNCTION void count([[maybe_unused]] GeoCall call) const

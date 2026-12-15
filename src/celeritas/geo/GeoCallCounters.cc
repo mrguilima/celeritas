@@ -8,6 +8,10 @@
 
 #include <array>
 #include <atomic>
+#include <cmath>
+#include <map>
+#include <mutex>
+#include <tuple>
 #include <nlohmann/json.hpp>
 
 #include "corecel/Config.hh"
@@ -16,6 +20,8 @@
 #include "corecel/cont/Range.hh"
 #include "corecel/io/EnumStringMapper.hh"
 #include "corecel/io/JsonPimpl.hh"
+#include "corecel/sys/Environment.hh"
+#include "geocel/VolumeParams.hh"
 
 #if CELERITAS_CORE_GEO == CELERITAS_CORE_GEO_VECGEOM \
     && __has_include(<VecGeom/navigation/SolidCounters.h>)
@@ -77,7 +83,158 @@ nlohmann::json vecgeom_solid_counts_json()
 #endif
 
 //---------------------------------------------------------------------------//
+// DETAILED COUNTING
+//---------------------------------------------------------------------------//
+using SolidArray = std::array<std::size_t, 6>;
+
+//! Lower edges (MeV) of the detailed energy bins; the first bin starts at 0
+constexpr double energy_bin_edges[] = {0, 1e-1, 1, 1e1, 1e2, 1e3};
+constexpr int num_energy_bins = std::size(energy_bin_edges);
+
+//! Accumulated queries and the solid calls they made
+struct DetailEntry
+{
+    std::size_t calls{0};
+    SolidArray solid{};
+};
+
+//! Key: category, call, volume ID (or energy bin)
+using DetailKey = std::tuple<int, int, std::size_t>;
+
+struct DetailTables
+{
+    std::mutex mutex;
+    std::map<DetailKey, DetailEntry> by_volume;
+    std::map<DetailKey, DetailEntry> by_energy;
+};
+
+DetailTables& detail_tables()
+{
+    static DetailTables tables;
+    return tables;
+}
+
+//! Snapshot of the solid counters for one category
+SolidArray solid_counts([[maybe_unused]] GeoCallCategory cat)
+{
+#if CELER_VECGEOM_SOLID_COUNTERS
+    auto counts = vecgeom::GetSolidCounters(static_cast<int>(cat));
+    SolidArray result;
+    for (auto i : range(result.size()))
+    {
+        result[i] = counts[i];
+    }
+    return result;
+#else
+    return {};
+#endif
+}
+
+//! Names of the solid calls in the detailed output
+constexpr char const* solid_names[] = {"Contains",
+                                       "Inside",
+                                       "SafetyToOut",
+                                       "SafetyToIn",
+                                       "DistanceToOut",
+                                       "DistanceToIn"};
+
+//! Write one detail entry
+nlohmann::json to_json_entry(DetailKey const& key, DetailEntry const& e)
+{
+    auto [cat, call, idx] = key;
+    auto obj = nlohmann::json::object({
+        {"category", to_cstring(static_cast<GeoCallCategory>(cat))},
+        {"call", to_cstring(static_cast<GeoCall>(call))},
+        {"calls", e.calls},
+    });
+    if (CELER_VECGEOM_SOLID_COUNTERS)
+    {
+        auto solid = nlohmann::json::object();
+        for (auto i : range(e.solid.size()))
+        {
+            solid[solid_names[i]] = e.solid[i];
+        }
+        obj["solid"] = std::move(solid);
+    }
+    return obj;
+}
+
+//---------------------------------------------------------------------------//
 }  // namespace
+
+//---------------------------------------------------------------------------//
+/*!
+ * Whether detailed counting is enabled.
+ *
+ * This is set once per run from the \c CELER_GEO_COUNTERS_DETAIL environment
+ * variable (default off). Detailed counting adds a lock and map lookup to each
+ * query, so timing results are not meaningful when it is on.
+ */
+bool geo_call_detail_enabled()
+{
+    static bool const result
+        = getenv_flag("CELER_GEO_COUNTERS_DETAIL", false).value;
+    return result;
+}
+
+//---------------------------------------------------------------------------//
+/*!
+ * Index of the energy bin used by detailed counting.
+ */
+int geo_call_energy_bin(real_type energy_mev)
+{
+    int bin = 0;
+    while (bin + 1 < num_energy_bins && energy_mev >= energy_bin_edges[bin + 1])
+    {
+        ++bin;
+    }
+    return bin;
+}
+
+//---------------------------------------------------------------------------//
+/*!
+ * Snapshot the solid counters before the query.
+ */
+GeoCallDetailScope::GeoCallDetailScope(
+    GeoCallCategory cat, GeoCall call, VolumeId volume, real_type energy_mev)
+    : cat_{cat}
+    , call_{call}
+    , volume_{volume}
+    , ebin_{geo_call_energy_bin(energy_mev)}
+    , solid_before_{solid_counts(cat)}
+{
+}
+
+//---------------------------------------------------------------------------//
+/*!
+ * Record the query and the solid calls made since construction.
+ */
+GeoCallDetailScope::~GeoCallDetailScope()
+{
+    DetailEntry delta;
+    delta.calls = 1;
+    auto after = solid_counts(cat_);
+    for (auto i : range(after.size()))
+    {
+        delta.solid[i] = after[i] - solid_before_[i];
+    }
+
+    auto add = [&delta](DetailEntry& e) {
+        e.calls += delta.calls;
+        for (auto i : range(e.solid.size()))
+        {
+            e.solid[i] += delta.solid[i];
+        }
+    };
+
+    auto& tables = detail_tables();
+    std::lock_guard<std::mutex> lock{tables.mutex};
+    int cat = static_cast<int>(cat_);
+    int call = static_cast<int>(call_);
+    std::size_t vol = volume_ ? volume_.unchecked_get() : std::size_t(-1);
+    add(tables.by_volume[{cat, call, vol}]);
+    add(tables.by_energy[{cat, call, static_cast<std::size_t>(ebin_)}]);
+}
 
 //---------------------------------------------------------------------------//
 /*!
@@ -109,6 +266,10 @@ void reset_geo_call_counts()
 #if CELER_VECGEOM_SOLID_COUNTERS
     vecgeom::ResetSolidCounters();
 #endif
+    auto& tables = detail_tables();
+    std::lock_guard<std::mutex> lock{tables.mutex};
+    tables.by_volume.clear();
+    tables.by_energy.clear();
 }
 
 //---------------------------------------------------------------------------//
@@ -161,6 +322,12 @@ char const* to_cstring(GeoCallCategory value)
     return to_cstring_impl(value);
 }
 
+namespace
+{
+// Write the detailed tables (defined below)
+nlohmann::json detail_json(VolumeParams const* volumes);
+}  // namespace
+
 //---------------------------------------------------------------------------//
 /*!
  * Write the counters as nested objects: source -> category -> call -> count.
@@ -186,8 +353,64 @@ void GeoCallCountersOutput::output(JsonPimpl* j) const
 #if CELER_VECGEOM_SOLID_COUNTERS
     obj["vecgeom"] = vecgeom_solid_counts_json();
 #endif
+    if (geo_call_detail_enabled())
+    {
+        obj["detail"] = detail_json(volumes_.get());
+    }
     j->obj = std::move(obj);
 }
+
+//---------------------------------------------------------------------------//
+/*!
+ * Write the detailed tables.
+ *
+ * \c by_volume entries are labeled by the volume the track was in when it
+ * made the query (for a boundary crossing, the volume being exited), with the
+ * number of daughters of that volume if volume metadata is available.
+ * \c by_energy entries are labeled by the lower edge of their kinetic energy
+ * bin in MeV.
+ */
+namespace
+{
+nlohmann::json detail_json(VolumeParams const* volumes)
+{
+    auto& tables = detail_tables();
+    std::lock_guard<std::mutex> lock{tables.mutex};
+
+    auto by_volume = nlohmann::json::array();
+    for (auto const& [key, entry] : tables.by_volume)
+    {
+        auto obj = to_json_entry(key, entry);
+        auto vol = std::get<2>(key);
+        if (vol == std::size_t(-1))
+        {
+            obj["volume"] = nullptr;
+        }
+        else
+        {
+            obj["volume"] = vol;
+            if (volumes && vol < volumes->num_volumes())
+            {
+                VolumeId vid{static_cast<VolumeId::size_type>(vol)};
+                obj["label"] = to_string(volumes->volume_labels().at(vid));
+                obj["daughters"] = volumes->children(vid).size();
+            }
+        }
+        by_volume.push_back(std::move(obj));
+    }
+
+    auto by_energy = nlohmann::json::array();
+    for (auto const& [key, entry] : tables.by_energy)
+    {
+        auto obj = to_json_entry(key, entry);
+        obj["energy_lo"] = energy_bin_edges[std::get<2>(key)];
+        by_energy.push_back(std::move(obj));
+    }
+
+    return nlohmann::json::object({{"by_volume", std::move(by_volume)},
+                                   {"by_energy", std::move(by_energy)}});
+}
+}  // namespace
 
 //---------------------------------------------------------------------------//
 }  // namespace celeritas

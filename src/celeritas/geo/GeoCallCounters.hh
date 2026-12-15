@@ -7,13 +7,20 @@
 //---------------------------------------------------------------------------//
 #pragma once
 
+#include <array>
 #include <cstddef>
+#include <memory>
 
+#include "corecel/Macros.hh"
+#include "corecel/Types.hh"
 #include "corecel/cont/EnumArray.hh"
 #include "corecel/io/OutputInterface.hh"
+#include "geocel/Types.hh"
 
 namespace celeritas
 {
+class VolumeParams;
+
 //---------------------------------------------------------------------------//
 // TYPES
 //---------------------------------------------------------------------------//
@@ -62,16 +69,62 @@ char const* to_cstring(GeoCall);
 // Get a string corresponding to a geometry call category
 char const* to_cstring(GeoCallCategory);
 
+// Whether per-volume/per-energy counting is enabled (CELER_GEO_COUNTERS_DETAIL)
+bool geo_call_detail_enabled();
+
+// Index of the energy bin used by detailed counting
+int geo_call_energy_bin(real_type energy_mev);
+
+//---------------------------------------------------------------------------//
+/*!
+ * Record one geometry query in the detailed (per-volume, per-energy) tables.
+ *
+ * Construct immediately before forwarding a query to the geometry and destroy
+ * immediately after: the solid queries made by VecGeom in between (if VecGeom
+ * counts them) are attributed to the query. This attribution is exact only
+ * when a single thread is navigating.
+ */
+class GeoCallDetailScope
+{
+  public:
+    // Snapshot the solid counters before the query
+    GeoCallDetailScope(GeoCallCategory cat,
+                       GeoCall call,
+                       VolumeId volume,
+                       real_type energy_mev);
+
+    // Record the query and its solid calls
+    ~GeoCallDetailScope();
+
+    CELER_DELETE_COPY_MOVE(GeoCallDetailScope);
+
+  private:
+    GeoCallCategory cat_;
+    GeoCall call_;
+    VolumeId volume_;
+    int ebin_;
+    std::array<std::size_t, 6> solid_before_;
+};
+
 //---------------------------------------------------------------------------//
 /*!
  * Write the global geometry call counters as diagnostic output.
  *
  * The counts are read when the output is written, so this should be inserted
- * into the output registry at any point before the end of the run.
+ * into the output registry at any point before the end of the run. If
+ * detailed counting is enabled, the per-volume table uses the volume
+ * metadata (if given) for labels and numbers of daughters.
  */
 class GeoCallCountersOutput final : public OutputInterface
 {
   public:
+    //! Construct, optionally with volume metadata for detailed output
+    explicit GeoCallCountersOutput(
+        std::shared_ptr<VolumeParams const> volumes = nullptr)
+        : volumes_{std::move(volumes)}
+    {
+    }
+
     //! Category of data to write
     Category category() const final { return Category::result; }
 
@@ -80,6 +133,9 @@ class GeoCallCountersOutput final : public OutputInterface
 
     // Write output to the given JSON object
     void output(JsonPimpl*) const final;
+
+  private:
+    std::shared_ptr<VolumeParams const> volumes_;
 };
 
 //---------------------------------------------------------------------------//
