@@ -36,6 +36,12 @@ namespace celeritas
  *   geometry call exactly when the whole chord (and hence, to within the
  *   driver's chord tolerance, the curved substep) lies inside the sphere.
  *
+ * If refreshing is allowed (see \c SafetySphereView::should_refresh ), a
+ * distance query that the sphere does not cover is preceded by a safety query
+ * searching up to \c refresh_factor times the query distance, and is skipped
+ * if the new sphere covers it. Results are unchanged; only the mix of queries
+ * changes.
+ *
  * The sphere is a purely geometric statement about the current volume, so it
  * remains valid under any movement and direction change \em within the
  * volume. It is invalidated on initialization and boundary crossing.
@@ -134,14 +140,30 @@ template<class GTV>
 CELER_FUNCTION Propagation SafetySphereGeoTrackView<GTV>::find_next_step(
     real_type max_step)
 {
-    if (!this->is_on_boundary() && sphere_.contains(this->pos(), max_step))
+    if (!this->is_on_boundary())
     {
-        // No boundary within max_step: the geometry would return exactly this
-        skipped_next_step_ = true;
-        Propagation result;
-        result.distance = max_step;
-        result.boundary = false;
-        return result;
+        bool covered = sphere_.contains(this->pos(), max_step);
+        if (!covered && sphere_.should_refresh(this->pos(), max_step))
+        {
+            // Compute a new sphere: one safety query that may replace this
+            // and later distance queries
+            real_type const factor = sphere_.refresh_factor();
+            real_type const limit
+                = factor * max_step > max_step ? factor * max_step : max_step;
+            real_type safety = Base::find_safety(limit);
+            sphere_.update(this->pos(), safety);
+            covered = sphere_.contains(this->pos(), max_step);
+        }
+        if (covered)
+        {
+            // No boundary within max_step: the geometry would return exactly
+            // this
+            skipped_next_step_ = true;
+            Propagation result;
+            result.distance = max_step;
+            result.boundary = false;
+            return result;
+        }
     }
     skipped_next_step_ = false;
     return Base::find_next_step(max_step);

@@ -45,8 +45,8 @@ class SafetySphereView
 
   public:
     // Construct from state data and track slot
-    inline CELER_FUNCTION SafetySphereView(StateRef const& states,
-                                           TrackSlotId tid);
+    inline CELER_FUNCTION SafetySphereView(
+        StateRef const& states, TrackSlotId tid, bool allow_refresh = false);
 
     //! Whether caching is enabled
     CELER_FUNCTION bool enabled() const { return states_.enabled(); }
@@ -63,9 +63,17 @@ class SafetySphereView
     // Radius of the cached sphere (zero if invalid or disabled)
     inline CELER_FUNCTION real_type radius() const;
 
+    // Safety search distance factor for a refresh (zero if not allowed)
+    inline CELER_FUNCTION real_type refresh_factor() const;
+
+    // Whether a refresh at pos is worthwhile
+    inline CELER_FUNCTION bool should_refresh(Real3 const& pos,
+                                              real_type dist) const;
+
   private:
     StateRef const& states_;
     TrackSlotId tid_;
+    bool allow_refresh_;
 };
 
 //---------------------------------------------------------------------------//
@@ -74,9 +82,9 @@ class SafetySphereView
 /*!
  * Construct from state data and track slot.
  */
-CELER_FUNCTION SafetySphereView::SafetySphereView(StateRef const& states,
-                                                  TrackSlotId tid)
-    : states_(states), tid_(tid)
+CELER_FUNCTION SafetySphereView::SafetySphereView(
+    StateRef const& states, TrackSlotId tid, bool allow_refresh)
+    : states_(states), tid_(tid), allow_refresh_(allow_refresh)
 {
     CELER_EXPECT(!states_.enabled() || tid_ < states_.size());
 }
@@ -137,6 +145,51 @@ CELER_FUNCTION void SafetySphereView::reset()
 CELER_FUNCTION real_type SafetySphereView::radius() const
 {
     return this->enabled() ? states_.radius[tid_] : 0;
+}
+
+//---------------------------------------------------------------------------//
+/*!
+ * Safety search distance factor for a refresh (zero if not allowed).
+ */
+CELER_FUNCTION real_type SafetySphereView::refresh_factor() const
+{
+    return (allow_refresh_ && this->enabled()) ? states_.refresh_factor : 0;
+}
+
+//---------------------------------------------------------------------------//
+/*!
+ * Whether computing a new sphere at \c pos is worthwhile.
+ *
+ * This is true if refreshing is allowed and there is no valid sphere, or if
+ * \c pos has moved more than half a radius from the center: closer to the
+ * center, a new safety is unlikely to be much larger than the remaining part
+ * of the cached sphere. With \c refresh_roomy , a refresh also requires the
+ * previous sphere to be at least as large as the query distance \c dist , so
+ * that tracks in thin regions (where any new sphere is also small) do not
+ * pay for useless safety queries.
+ */
+CELER_FUNCTION bool SafetySphereView::should_refresh(Real3 const& pos,
+                                                     real_type dist) const
+{
+    if (!(this->refresh_factor() > 0))
+    {
+        return false;
+    }
+    real_type const r = states_.radius[tid_];
+    if (states_.refresh_roomy)
+    {
+        // Only refresh where the previous sphere could hold this query
+        if (r < dist)
+        {
+            return false;
+        }
+    }
+    else if (r == 0)
+    {
+        return true;
+    }
+    Real3 const delta = pos - states_.center[tid_];
+    return 4 * dot_product(delta, delta) > r * r;
 }
 
 //---------------------------------------------------------------------------//

@@ -24,6 +24,11 @@ namespace celeritas
  * the track's current volume. A zero radius means no valid sphere.
  *
  * Empty collections mean that safety sphere caching is disabled.
+ *
+ * If \c refresh_factor is positive, charged tracks may compute a new sphere
+ * before a distance-to-boundary query that the current sphere does not cover,
+ * searching up to \c refresh_factor times the query distance (see
+ * \c SafetySphereGeoTrackView ).
  */
 template<Ownership W, MemSpace M>
 struct SafetySphereStateData
@@ -37,6 +42,11 @@ struct SafetySphereStateData
 
     StateItems<Real3> center;
     StateItems<real_type> radius;
+
+    //! Safety search distance relative to the query distance (0: no refresh)
+    real_type refresh_factor{0};
+    //! Refresh only if the previous sphere could hold the query
+    bool refresh_roomy{false};
 
     //// METHODS ////
 
@@ -62,6 +72,8 @@ struct SafetySphereStateData
         CELER_EXPECT(other);
         center = other.center;
         radius = other.radius;
+        refresh_factor = other.refresh_factor;
+        refresh_roomy = other.refresh_roomy;
         return *this;
     }
 };

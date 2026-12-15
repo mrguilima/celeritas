@@ -210,6 +210,91 @@ TEST_F(SafetySphereTest, next_step)
     EXPECT_EQ(0, geo.safety_sphere().radius());
 }
 
+TEST_F(SafetySphereTest, refresh)
+{
+    store_.ref().refresh_factor = 2;
+    GeoView geo{SafetySphereView{store_.ref(), TrackSlotId{0}, true},
+                real_type{10},
+                &counts_};
+    geo = GeoTrackInitializer{{0, 0, 0}, {1, 0, 0}};
+
+    // No sphere: one safety query (up to 2 * 2) replaces the distance query
+    auto prop = geo.find_next_step(2);
+    EXPECT_EQ(2, prop.distance);
+    EXPECT_FALSE(prop.boundary);
+    EXPECT_EQ(0, counts_.next_step);
+    EXPECT_EQ(1, counts_.safety);
+    EXPECT_EQ(4, geo.safety_sphere().radius());
+    geo.move_internal(real_type{2});
+
+    // At x=2 (half a radius from the center), 3 is not covered but a refresh
+    // is not worthwhile: query the geometry
+    prop = geo.find_next_step(3);
+    EXPECT_FALSE(prop.boundary);
+    EXPECT_EQ(1, counts_.next_step);
+    EXPECT_EQ(1, counts_.safety);
+    geo.move_internal(real_type{2});
+
+    // At x=4: refresh (up to 2 * 2) gives a new sphere of radius 4 there
+    prop = geo.find_next_step(2);
+    EXPECT_FALSE(prop.boundary);
+    EXPECT_EQ(1, counts_.next_step);
+    EXPECT_EQ(2, counts_.safety);
+    geo.move_internal(real_type{2});
+
+    // At x=6, 5 is not covered and no refresh: the geometry finds the
+    // boundary
+    prop = geo.find_next_step(5);
+    EXPECT_EQ(2, counts_.next_step);
+    EXPECT_EQ(2, counts_.safety);
+    EXPECT_TRUE(prop.boundary);
+    EXPECT_SOFT_EQ(4, prop.distance);
+}
+
+TEST_F(SafetySphereTest, refresh_roomy)
+{
+    store_.ref().refresh_factor = 2;
+    store_.ref().refresh_roomy = true;
+    GeoView geo{SafetySphereView{store_.ref(), TrackSlotId{0}, true},
+                real_type{10},
+                &counts_};
+    geo = GeoTrackInitializer{{0, 0, 0}, {1, 0, 0}};
+
+    // No previous sphere: not roomy, so no refresh
+    geo.find_next_step(2);
+    EXPECT_EQ(1, counts_.next_step);
+    EXPECT_EQ(0, counts_.safety);
+    geo.move_internal(real_type{2});
+
+    // Previous sphere of radius 3 at x=2
+    EXPECT_EQ(3, geo.find_safety(3));
+    EXPECT_EQ(1, counts_.safety);
+    geo.move_internal(Real3{4, 0, 0});
+
+    // Moved by 2 > r/2 and r=3 >= 2.5: refresh (up to 5) covers the query
+    auto prop = geo.find_next_step(2.5);
+    EXPECT_FALSE(prop.boundary);
+    EXPECT_EQ(1, counts_.next_step);
+    EXPECT_EQ(2, counts_.safety);
+    EXPECT_EQ(5, geo.safety_sphere().radius());
+
+    // Query larger than the previous sphere (r=5): no refresh
+    geo.move_internal(Real3{7, 0, 0});
+    geo.find_next_step(6);
+    EXPECT_EQ(2, counts_.next_step);
+    EXPECT_EQ(2, counts_.safety);
+}
+
+TEST_F(SafetySphereTest, no_refresh_if_not_allowed)
+{
+    store_.ref().refresh_factor = 2;
+    auto geo = this->make_geo(10);
+    geo = GeoTrackInitializer{{0, 0, 0}, {1, 0, 0}};
+    geo.find_next_step(2);
+    EXPECT_EQ(1, counts_.next_step);
+    EXPECT_EQ(0, counts_.safety);
+}
+
 TEST_F(SafetySphereTest, initialize_resets)
 {
     auto geo = this->make_geo(10);

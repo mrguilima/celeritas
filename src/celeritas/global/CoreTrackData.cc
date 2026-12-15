@@ -6,6 +6,8 @@
 //---------------------------------------------------------------------------//
 #include "CoreTrackData.hh"
 
+#include <cstdlib>
+
 #include "corecel/data/CollectionAlgorithms.hh"
 #include "corecel/io/Logger.hh"
 #include "corecel/sys/Environment.hh"
@@ -53,6 +55,27 @@ void resize(CoreStateData<Ownership::value, M>* state,
             return result.value;
         }();
         resize(&state->safety_sphere, use_safety_sphere ? size : 0);
+
+        // Experimental: refresh spheres during charged-track propagation
+        static real_type const refresh_factor = [] {
+            real_type result = 0;
+            if (char const* s = std::getenv("CELER_SAFETY_SPHERE_REFRESH"))
+            {
+                result = std::strtod(s, nullptr);
+                CELER_VALIDATE(result == 0 || result >= 1,
+                               << "invalid CELER_SAFETY_SPHERE_REFRESH='" << s
+                               << "': must be 0 or >= 1 (inf for unlimited)");
+                CELER_LOG(info) << "Safety sphere refresh for charged tracks "
+                                   "searches up to "
+                                << result << " times the query distance";
+            }
+            return result;
+        }();
+        state->safety_sphere.refresh_factor
+            = use_safety_sphere ? refresh_factor : 0;
+        static bool const refresh_roomy
+            = getenv_flag("CELER_SAFETY_SPHERE_REFRESH_ROOMY", false).value;
+        state->safety_sphere.refresh_roomy = refresh_roomy;
     }
     state->stream_id = stream_id;
 

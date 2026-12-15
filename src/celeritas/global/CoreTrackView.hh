@@ -274,7 +274,16 @@ CELER_FUNCTION auto CoreTrackView::geometry() const -> GeoView
  */
 CELER_FUNCTION SafetySphereView CoreTrackView::safety_sphere() const
 {
-    return SafetySphereView{states_.safety_sphere, this->track_slot_id()};
+    bool allow_refresh = false;
+    if (states_.safety_sphere.refresh_factor > 0)
+    {
+        // Refresh spheres only for charged tracks
+        auto particle = this->particle();
+        allow_refresh = particle.particle_id()
+                        && particle.charge() != zero_quantity();
+    }
+    return SafetySphereView{
+        states_.safety_sphere, this->track_slot_id(), allow_refresh};
 }
 
 //---------------------------------------------------------------------------//
